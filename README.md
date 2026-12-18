@@ -48,14 +48,26 @@ pip install latex-clean-fig
 ### How to use?
 
 ```sh
-clean-fig TEX_FILE FOLDER
+clean-fig TEX_FILE FOLDER [OPTIONS]
 ```
 where:
 
-- `TEX_FILE`: Path to your LaTeX file.
-- `FOLDER`: Path to the folder containing image files.
+- `TEX_FILE`: Path to your main LaTeX file.
+- `FOLDER`: Path to the folder containing image files (scanned recursively).
 
-This will scan TEX_FILE for included figures and remove any unused image files from the FOLDER directory.
+The tool follows `\input`, `\include`, `\subfile`, `\import` and `\subimport`, honours `\graphicspath`, and recognises `\includegraphics` (also starred and with multi-line options), `\includesvg`, `\includepdf`, `\includestandalone`, `\includeinkscape`, `overpic` and `\epsfig`. Commented-out figures are ignored. The compiled PDF of `TEX_FILE` (e.g. `main.pdf`) is never removed.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-n`, `--dry-run` | List unused images without deleting anything. |
+| `-y`, `--yes` | Delete without asking for confirmation. |
+| `-e`, `--exclude PATTERN` | Glob pattern of files to keep (repeatable), e.g. `-e "logos/*"`. |
+| `-v`, `--verbose` | Show every detected reference and graphics path. |
+| `--check` | Exit with code 1 if unused images exist; useful in CI. |
+
+**Tip:** always run with `--dry-run` first. Figures referenced through custom macros (e.g. `\newcommand{\fig}[1]{\includegraphics{#1}}`) cannot be resolved and produce a warning.
 
 ## 🔑 License
 
