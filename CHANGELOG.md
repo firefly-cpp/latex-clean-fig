@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+**Fixed**
+
+- Images used with `\includegraphics*` or with options spanning several lines were deleted.
+- A file named `fig.v2.pdf` referenced as `fig.v2` was deleted while `fig.pdf` was kept.
+- Files with the same name in different folders were all kept when only one was used.
+- The compiled document (e.g. `main.pdf`) was deleted when scanning the project root.
+- `--dry-run` reported files as "removed".
+
+**Added**
+
+- `\graphicspath`, `\subfile`, `\import`, `\subimport` and bare `\input file` support.
+- `\includepdf`, `\includestandalone`, `\includeinkscape`, `overpic`, `\epsfig`.
+- More image extensions (`.tif`, `.gif`, `.webp`, `.pgf`, ...).
+- Confirmation prompt, `--yes`, `--exclude`, `--verbose`, `--check`.
+- Python 3.10+ support.
+
 ## [0.3.0](https://github.com/firefly-cpp/latex-clean-fig/tree/0.3.0) (2026-03-10)
 
 [Full Changelog](https://github.com/firefly-cpp/latex-clean-fig/compare/0.2.0...0.3.0)
