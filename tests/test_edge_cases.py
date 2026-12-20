@@ -111,7 +111,7 @@ def test_cli_dry_run_does_not_delete(tmp_path):
     r = CliRunner().invoke(app, [t, str(tmp_path), "--dry-run"])
     assert r.exit_code == 0
     assert (tmp_path / "b.png").exists()
-    assert "nothing was deleted" in r.output
+    assert "nothing was changed" in r.output
 
 
 def test_cli_check_exit_code(tmp_path):
@@ -123,5 +123,5 @@ def test_cli_confirmation(tmp_path):
     t = make_project(tmp_path, r"\includegraphics{a}", ["a.png", "b.png"])
     r = CliRunner().invoke(app, [t, str(tmp_path)], input="n\n")
     assert (tmp_path / "b.png").exists() and r.exit_code == 1
-    r = CliRunner().invoke(app, [t, str(tmp_path), "--yes"])
+    r = CliRunner().invoke(app, [t, str(tmp_path), "--yes", "--permanent"])
     assert not (tmp_path / "b.png").exists() and (tmp_path / "a.png").exists()

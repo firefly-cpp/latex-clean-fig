@@ -1,6 +1,7 @@
 import fnmatch
 import os
 import re
+import shutil
 from dataclasses import dataclass, field
 from typing import List, Optional, Set
 
@@ -174,11 +175,14 @@ def build_keep_set(scan: ScanResult, candidate_files: List[str]):
     return keep_paths, fallback_stems
 
 
-def find_image_files(folder: str, exclude: Optional[List[str]] = None) -> List[str]:
+def find_image_files(folder: str, exclude: Optional[List[str]] = None,
+                     skip_dirs: Optional[List[str]] = None) -> List[str]:
     exclude = exclude or []
+    skip = {_norm(d) for d in (skip_dirs or [])}
     found = []
     for root, dirs, files in os.walk(folder):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        dirs[:] = [d for d in dirs
+                   if d not in SKIP_DIRS and _norm(os.path.join(root, d)) not in skip]
         for file_name in files:
             if os.path.splitext(file_name)[1].lower() not in IMAGE_EXTENSIONS:
                 continue
@@ -190,9 +194,10 @@ def find_image_files(folder: str, exclude: Optional[List[str]] = None) -> List[s
     return found
 
 
-def find_unused_images(folder: str, tex_file: str, exclude: Optional[List[str]] = None):
+def find_unused_images(folder: str, tex_file: str, exclude: Optional[List[str]] = None,
+                       skip_dirs: Optional[List[str]] = None):
     scan = scan_tex(tex_file)
-    image_files = find_image_files(folder, exclude)
+    image_files = find_image_files(folder, exclude, skip_dirs)
     keep_paths, fallback_stems = build_keep_set(scan, image_files)
 
     # Never treat the compiled document itself (e.g. main.pdf) as a figure.
@@ -212,13 +217,85 @@ def find_unused_images(folder: str, tex_file: str, exclude: Optional[List[str]] 
     return scan, image_files, sorted(unused)
 
 
+# --------------------------------------------------------------------------- #
+# Disposal of unused files
+# --------------------------------------------------------------------------- #
+
+ACTION_TRASH = "trash"
+ACTION_MOVE = "move"
+ACTION_DELETE = "delete"
+
+
+class DisposalError(Exception):
+    """Raised when a file could not be trashed, moved or deleted."""
+
+
+def _unique_destination(dest: str) -> str:
+    """Return dest, or dest with a numeric suffix if it already exists."""
+    if not os.path.exists(dest):
+        return dest
+    stem, ext = os.path.splitext(dest)
+    i = 1
+    while os.path.exists(f"{stem}-{i}{ext}"):
+        i += 1
+    return f"{stem}-{i}{ext}"
+
+
+def _trash(path: str) -> None:
+    try:
+        from send2trash import send2trash
+    except ImportError as exc:  # pragma: no cover - dependency is declared
+        raise DisposalError("the 'send2trash' package is not installed") from exc
+    try:
+        send2trash(path)
+    except Exception as exc:  # send2trash raises several OS-specific types
+        raise DisposalError(str(exc)) from exc
+
+
+def dispose_files(paths: List[str], folder: str, action: str = ACTION_TRASH,
+                  move_to: Optional[str] = None) -> List[str]:
+    """Trash, move or delete `paths`. Returns the destination of each moved file
+    (or the original path for trash/delete). Stops at the first failure and
+    raises DisposalError, so a broken trash never falls back to deleting."""
+    if action == ACTION_MOVE and not move_to:
+        raise ValueError("move_to is required when action is 'move'")
+    if action not in (ACTION_TRASH, ACTION_MOVE, ACTION_DELETE):
+        raise ValueError(f"unknown action: {action}")
+
+    results = []
+    for path in paths:
+        try:
+            if action == ACTION_TRASH:
+                _trash(path)
+                results.append(path)
+            elif action == ACTION_MOVE:
+                # Keep the folder structure so files are easy to put back.
+                rel = os.path.relpath(path, folder)
+                dest = _unique_destination(os.path.join(move_to, rel))
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.move(path, dest)
+                results.append(dest)
+            else:
+                os.remove(path)
+                results.append(path)
+        except DisposalError as exc:
+            raise DisposalError(f"{path}: {exc}") from exc
+        except OSError as exc:
+            raise DisposalError(f"{path}: {exc}") from exc
+    return results
+
+
 def remove_unused_images(folder: str, tex_file: str, dry_run: bool = False,
-                         exclude: Optional[List[str]] = None):
-    """Backwards-compatible API: returns (included_images, removed_file_names, total_files)."""
-    scan, image_files, unused = find_unused_images(folder, tex_file, exclude)
+                         exclude: Optional[List[str]] = None, action: str = ACTION_DELETE,
+                         move_to: Optional[str] = None):
+    """Backwards-compatible API: returns (included_images, removed_file_names, total_files).
+
+    `action` defaults to permanent deletion for compatibility with earlier
+    versions; the command-line tool defaults to the trash instead."""
+    skip = [move_to] if move_to else None
+    scan, image_files, unused = find_unused_images(folder, tex_file, exclude, skip)
     if not dry_run:
-        for path in unused:
-            os.remove(path)
+        dispose_files(unused, folder, action, move_to)
     return {r.name for r in scan.references}, [os.path.basename(p) for p in unused], len(image_files)
 
 
@@ -226,23 +303,40 @@ def remove_unused_images(folder: str, tex_file: str, dry_run: bool = False,
 def clean_images(
     tex_file: str = typer.Argument(..., help="Path to the main LaTeX file."),
     folder: str = typer.Argument(..., help="Path to the folder containing images."),
-    dry_run: bool = typer.Option(False, "--dry-run", "-n", help="Only list files, do not delete anything."),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Delete without asking for confirmation."),
-    exclude: List[str] = typer.Option([], "--exclude", "-e", help="Glob pattern to never delete (repeatable)."),
+    dry_run: bool = typer.Option(False, "--dry-run", "-n", help="Only list files, do not touch anything."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation."),
+    move_to: Optional[str] = typer.Option(None, "--move-to", "-m", metavar="DIR",
+                                          help="Move unused images to DIR (keeping subfolders) instead of the trash."),
+    permanent: bool = typer.Option(False, "--permanent",
+                                   help="Delete permanently instead of moving to the trash."),
+    force: bool = typer.Option(False, "--force",
+                               help="Proceed even when no figure references were found."),
+    exclude: List[str] = typer.Option([], "--exclude", "-e", help="Glob pattern to never touch (repeatable)."),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detected references."),
     check: bool = typer.Option(False, "--check", help="Exit with code 1 if unused images exist (implies --dry-run)."),
 ):
-    """Remove unused images from a folder based on a LaTeX file."""
+    """Remove unused images from a folder based on a LaTeX file.
+
+    By default unused images are moved to the system trash, so they can be restored."""
     if not os.path.isfile(tex_file):
         typer.echo("Error: The LaTeX file does not exist.", err=True)
         raise typer.Exit(code=2)
     if not os.path.isdir(folder):
         typer.echo("Error: The folder path is not valid.", err=True)
         raise typer.Exit(code=2)
+    if move_to and permanent:
+        typer.echo("Error: --move-to and --permanent cannot be used together.", err=True)
+        raise typer.Exit(code=2)
+    if move_to and os.path.exists(move_to) and not os.path.isdir(move_to):
+        typer.echo("Error: --move-to must be a folder.", err=True)
+        raise typer.Exit(code=2)
     if check:
         dry_run = True
 
-    scan, image_files, unused = find_unused_images(folder, tex_file, exclude)
+    action = ACTION_MOVE if move_to else ACTION_DELETE if permanent else ACTION_TRASH
+    skip = [move_to] if move_to else None
+    scan, image_files, unused = find_unused_images(folder, tex_file, exclude, skip)
+    ref_count = len({r.name for r in scan.references})
 
     if verbose:
         typer.echo(f"Scanned {len(scan.files)} LaTeX file(s).")
@@ -253,7 +347,7 @@ def clean_images(
     for w in scan.warnings:
         typer.secho(f"Warning: {w}", fg=typer.colors.YELLOW, err=True)
 
-    typer.echo(f"Figure references found: {len({r.name for r in scan.references})}")
+    typer.echo(f"Figure references found: {ref_count}")
     typer.echo(f"Image files in folder:   {len(image_files)}")
     typer.echo(f"Unused image files:      {len(unused)}")
 
@@ -264,19 +358,48 @@ def clean_images(
     for path in unused:
         typer.echo(f"  {os.path.relpath(path, folder)}")
 
+    # No references at all almost always means the wrong .tex file or an
+    # unsupported command; acting on it would clear the whole folder.
+    if ref_count == 0 and not force and not dry_run:
+        typer.secho(
+            "Error: no figure references were found, so every image would be removed. "
+            "Check the LaTeX file, or use --force if this is intended.",
+            fg=typer.colors.RED, err=True,
+        )
+        raise typer.Exit(code=2)
+
     if dry_run:
-        typer.echo("Dry run: nothing was deleted.")
+        typer.echo("Dry run: nothing was changed.")
         if check:
             raise typer.Exit(code=1)
         return
 
-    if not yes and not typer.confirm(f"Delete {len(unused)} file(s)?", default=False):
+    if action == ACTION_MOVE:
+        prompt = f"Move {len(unused)} file(s) to {move_to}?"
+    elif action == ACTION_DELETE:
+        prompt = f"Permanently delete {len(unused)} file(s)? This cannot be undone."
+    else:
+        prompt = f"Move {len(unused)} file(s) to the trash?"
+    if not yes and not typer.confirm(prompt, default=False):
         typer.echo("Aborted.")
         raise typer.Exit(code=1)
 
-    for path in unused:
-        os.remove(path)
-    typer.echo(f"Removed {len(unused)} file(s).")
+    try:
+        dispose_files(unused, folder, action, move_to)
+    except DisposalError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        if action == ACTION_TRASH:
+            typer.echo("The trash is not available here. Use --move-to DIR, or --permanent "
+                       "to delete the files.", err=True)
+        typer.echo("Files after it in the list were not touched.", err=True)
+        raise typer.Exit(code=1)
+
+    if action == ACTION_MOVE:
+        typer.echo(f"Moved {len(unused)} file(s) to {move_to}.")
+    elif action == ACTION_DELETE:
+        typer.echo(f"Permanently deleted {len(unused)} file(s).")
+    else:
+        typer.echo(f"Moved {len(unused)} file(s) to the trash.")
 
 
 if __name__ == "__main__":
