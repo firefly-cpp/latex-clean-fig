@@ -61,11 +61,16 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `-n`, `--dry-run` | List unused images without deleting anything. |
-| `-y`, `--yes` | Delete without asking for confirmation. |
-| `-e`, `--exclude PATTERN` | Glob pattern of files to keep (repeatable), e.g. `-e "logos/*"`. |
+| `-n`, `--dry-run` | List unused images without changing anything. |
+| `-m`, `--move-to DIR` | Move unused images to `DIR` (subfolders are kept) instead of the trash. |
+| `--permanent` | Delete permanently instead of moving to the trash. |
+| `-y`, `--yes` | Do not ask for confirmation. |
+| `--force` | Proceed even when no figure references were found. |
+| `-e`, `--exclude PATTERN` | Glob pattern of files to never touch (repeatable), e.g. `-e "logos/*"`. |
 | `-v`, `--verbose` | Show every detected reference and graphics path. |
 | `--check` | Exit with code 1 if unused images exist; useful in CI. |
+
+By default unused images are moved to the system trash, so they can be restored. If the trash is not available (for example on a server or in a container), the tool stops without deleting anything; use `--move-to DIR` or `--permanent` instead. If no figure references are found at all, the tool refuses to act unless `--force` is given, because that usually means the wrong LaTeX file.
 
 **Tip:** always run with `--dry-run` first. Figures referenced through custom macros (e.g. `\newcommand{\fig}[1]{\includegraphics{#1}}`) cannot be resolved and produce a warning.
 

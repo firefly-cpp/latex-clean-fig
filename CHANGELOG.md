@@ -1,6 +1,21 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.5.0 (unreleased)
+
+**Changed**
+
+- Unused images are moved to the system trash by default instead of being deleted permanently.
+  If the trash is not available, nothing is deleted.
+
+**Added**
+
+- `--move-to DIR` moves unused images to a folder, keeping subfolders; existing files are never overwritten.
+- `--permanent` for permanent deletion, with a separate confirmation message.
+- `--force`: without it, the tool refuses to act when no figure references are found.
+- `dispose_files()` and `action` / `move_to` arguments for `remove_unused_images()`
+  (the library default stays permanent deletion, for compatibility).
+
+## 0.4.0
 
 **Fixed**
 
